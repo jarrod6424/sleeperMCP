@@ -361,3 +361,46 @@ def test_pool_weather_maps_teams_and_degrades(monkeypatch):
     assert start_sit.pool_weather("2026", 13, [{"team": "CHI"}]) is None
     assert start_sit.pool_weather("2026", 13, [{"team": None}]) == {}
 
+
+# --------------------------------------------------------------------------
+# Spread sign
+# --------------------------------------------------------------------------
+
+
+def test_week_matchups_reads_nflverse_spread_as_home_margin():
+    # Real 2026 week 13 lines. nflverse spread_line > 0 means the HOME team is
+    # favored: DEN +16.5 (-1380 moneyline), and KC -1.5 at LA means KC by 1.5.
+    rows = [
+        {"season": "2026", "week": "13", "game_type": "REG", "home_team": "DEN",
+         "away_team": "MIA", "spread_line": "16.5"},
+        {"season": "2026", "week": "13", "game_type": "REG", "home_team": "NYG",
+         "away_team": "SF", "spread_line": "-6.5"},
+        {"season": "2026", "week": "13", "game_type": "REG", "home_team": "LA",
+         "away_team": "KC", "spread_line": "-1.5"},
+        {"season": "2026", "week": "13", "game_type": "REG", "home_team": "SEA",
+         "away_team": "DAL", "spread_line": "NA"},
+    ]
+    with patch("sleeper_core.start_sit.nflverse_csv", return_value=rows):
+        mu = start_sit.week_matchups("2026", 13)
+    assert (mu["DEN"]["favorite"], mu["DEN"]["underdog_by"], mu["DEN"]["spread_line"]) == (True, None, -16.5)
+    assert (mu["MIA"]["favorite"], mu["MIA"]["underdog_by"], mu["MIA"]["spread_line"]) == (False, 16.5, 16.5)
+    assert (mu["SF"]["favorite"], mu["NYG"]["favorite"], mu["NYG"]["underdog_by"]) == (True, False, 6.5)
+    # A 1.5-point edge is neither a favorite by the 3-point rule nor a script risk.
+    assert (mu["KC"]["favorite"], mu["KC"]["underdog_by"]) == (False, None)
+    assert mu["LA"]["underdog_by"] == 1.5
+    assert mu["SEA"]["spread_line"] is None and mu["SEA"]["favorite"] is False
+
+
+def test_big_home_favorite_rb_gets_no_negative_script_code():
+    # The inverted sign used to tag DEN's RB "on a 16.5-point underdog".
+    rows = [{"season": "2026", "week": "13", "game_type": "REG", "home_team": "DEN",
+             "away_team": "MIA", "spread_line": "16.5"}]
+    with patch("sleeper_core.start_sit.nflverse_csv", return_value=rows):
+        mu = start_sit.week_matchups("2026", 13)
+    den_rb = _player("a", "DEN RB", "RB", 14.0, team="DEN")
+    mia_rb = _player("b", "MIA RB", "RB", 13.0, team="MIA")
+    out = _build(["RB"], [den_rb, mia_rb], starters=["b"], matchups=mu)
+    start = out["consider_starting"][0]
+    assert start["name"] == "DEN RB"
+    assert start_sit.REASON_FAVORABLE_MATCHUP in start["reason_codes"]
+    assert start_sit.REASON_NEGATIVE_SCRIPT not in start["reason_codes"]

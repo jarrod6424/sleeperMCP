@@ -64,7 +64,7 @@ WEATHER_NOTE = (
 INJURED_OUT = {"OUT", "IR", "PUP", "SUS", "COV"}
 INJURED_RISK = INJURED_OUT | {"DOUBTFUL", "QUESTIONABLE"}
 CLOSE_CALL_PTS = 2.5
-FAVORITE_THRESHOLD = -3.0  # home spread: more negative = home more favored
+FAVORITE_THRESHOLD = -3.0  # a team's own line, sportsbook style: -3 or lower is a 3+ point favorite
 UNDERDOG_SCRIPT = 6.5
 
 
@@ -108,6 +108,10 @@ def lineup_score(proj: float, floor: float, strategy: str) -> float:
 def week_matchups(season: str, week: int) -> dict[str, dict[str, Any]]:
     """nflverse schedule for one week, keyed by team abbreviation (nflverse form).
 
+    Each team's spread_line is its own line, sportsbook style: -7 means
+    favored by 7, +7 means a 7-point underdog. That is NOT the sign of the
+    nflverse column of the same name; see the conversion below.
+
     {} on any failure — matchup codes are optional.
     """
     season_s = str(season)
@@ -140,21 +144,29 @@ def week_matchups(season: str, week: int) -> dict[str, dict[str, Any]]:
                 spread = float(raw_spread)
         except (TypeError, ValueError):
             spread = None
+        # nflverse spread_line is the HOME team's expected margin: positive
+        # means the home team is favored. 2026_13_MIA_DEN is +16.5 with DEN
+        # at -1380 on the moneyline; across 2024-2025 it correlates +0.50
+        # with the home margin. Each team's spread_line below is its own
+        # sportsbook-style line instead, negative when favored, which is
+        # what FAVORITE_THRESHOLD and UNDERDOG_SCRIPT read. Before December
+        # 2026 the home line was used unflipped, which turned every favorite
+        # into an underdog and back.
+        home_line = None if spread is None else -spread
+        away_line = spread
         out[home] = {
             "opponent": away,
             "home": True,
-            "spread_line": spread,
-            "favorite": (spread is not None and spread <= FAVORITE_THRESHOLD),
-            "underdog_by": (spread if spread is not None and spread > 0 else None),
+            "spread_line": home_line,
+            "favorite": (home_line is not None and home_line <= FAVORITE_THRESHOLD),
+            "underdog_by": (home_line if home_line is not None and home_line > 0 else None),
         }
-        # Away spread is the opposite of the home line.
-        away_spread = None if spread is None else -spread
         out[away] = {
             "opponent": home,
             "home": False,
-            "spread_line": away_spread,
-            "favorite": (away_spread is not None and away_spread <= FAVORITE_THRESHOLD),
-            "underdog_by": (away_spread if away_spread is not None and away_spread > 0 else None),
+            "spread_line": away_line,
+            "favorite": (away_line is not None and away_line <= FAVORITE_THRESHOLD),
+            "underdog_by": (away_line if away_line is not None and away_line > 0 else None),
         }
     return out
 

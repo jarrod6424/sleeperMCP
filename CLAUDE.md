@@ -60,7 +60,9 @@ Actual examples: `LAR` vs `LA` silently defaulted every Rams player to a
 neutral 50; `maybeAdp` was always null so ADP never worked; `off_ppg_rank` ran
 on a circular fantasy-points proxy; a miss-classifier flagged three players as
 recoverable because they shared a common surname; `missing:no_team_context` was
-unreachable dead code behind an earlier `raw is None` check.
+unreachable dead code behind an earlier `raw is None` check; nflverse
+`spread_line` (positive means the home team is favored) was read as a
+sportsbook line, so start/sit called every favorite an underdog.
 
 All of them surfaced from reading output and asking whether the numbers made
 sense. So: after any change that produces numbers, look at the numbers.

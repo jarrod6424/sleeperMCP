@@ -10,6 +10,10 @@
 - `tools/weather_backtest.py`: the backtest itself. Checks its scoring formula against Sleeper matchup points before reporting (601 of 601 match).
 - `tests/capture_golden.py --only <case_id>`: re-captures just the named cases, keeps every other baseline, the file's line endings and its case order, and records the date under `_meta.recaptured`. A full re-capture would also overwrite cases that drifted for unrelated reasons.
 
+### Fixed
+
+- `start_sit_advice` read nflverse's `spread_line` with the wrong sign. That column is the home team's expected margin, positive when the HOME team is favored (2026_13_MIA_DEN is +16.5 with Denver at -1380 on the moneyline; across 2024-2025 it correlates +0.50 with the home margin). It was read as a sportsbook line, so every favorite was tagged an underdog and the reverse. In week 13 it gave a Giants WR `favorable_matchup` with the Giants 6.5-point home underdogs, and it would have called a Denver RB "a 16.5-point underdog" (`negative_game_script_risk`). Each team now gets its own sportsbook-style line. Yahoo start/sit shares the code and is fixed too.
+
 ### Notes
 
 - NWS is free and keyless but US-only, so neutral-site and international games are skipped, along with retractable roofs before game day (open or closed is not decided yet).
