@@ -13,6 +13,15 @@ favorable_matchup          nflverse schedule: player's team is a spread favorite
 negative_game_script_risk  RB (or QB) on a sizable underdog — optional heuristic.
 higher_floor               strategy=floor preferred the safer of a close call.
 superflex_qb_slot          A QB is occupying SUPER_FLEX (eligibility reminder).
+weather_wind_15plus        Player's game has 15+ mph sustained wind forecast (or
+                           recorded, for a played game).
+weather_precip_likely      Player's game has a 60%+ chance of precipitation
+                           forecast.
+
+The two weather codes are notes. They never change a projection or the
+lineup; each quotes what tools/weather_backtest.py measured for that
+position in that condition, with its z-score, and the top-level weather
+block lists every starter in a flagged game, swap or not.
 
 strategy: balanced (default) | floor | ceiling. Floor blends a lightweight
 availability/recent-PPR floor into the greedy sort for close calls. It does
@@ -26,7 +35,8 @@ from __future__ import annotations
 from typing import Any
 
 from . import advice
-from .config import NFLVERSE_SOURCE, STATS_CACHE_TTL
+from . import weather as weather_mod
+from .config import NFLVERSE_SOURCE, NWS_SOURCE, STATS_CACHE_TTL
 from .http import get_json, nflverse_csv
 from .league import resolve_league_id, resolve_my_roster, resolve_roster
 from .players import load_players, player_name
@@ -42,6 +52,14 @@ REASON_FAVORABLE_MATCHUP = "favorable_matchup"
 REASON_NEGATIVE_SCRIPT = "negative_game_script_risk"
 REASON_HIGHER_FLOOR = "higher_floor"
 REASON_SUPERFLEX_QB = "superflex_qb_slot"
+REASON_WEATHER_WIND = "weather_wind_15plus"
+REASON_WEATHER_PRECIP = "weather_precip_likely"
+WEATHER_REASONS = {"wind_15plus": REASON_WEATHER_WIND, "precip_likely": REASON_WEATHER_PRECIP}
+WEATHER_NOTE = (
+    "Notes only: weather changes no projection and no lineup choice. Effects are "
+    "2018-2025 averages for rain and wind at kickoff, scored PPR, with z-scores; "
+    "get_game_weather has every game's conditions and sources."
+)
 
 INJURED_OUT = {"OUT", "IR", "PUP", "SUS", "COV"}
 INJURED_RISK = INJURED_OUT | {"DOUBTFUL", "QUESTIONABLE"}
@@ -331,6 +349,103 @@ def annotate_swaps(
             b["reasons"].append(f"injury_risk: {b.get('name')} is {inj}")
 
 
+def pool_weather(season: str, week: int, pool: list[dict]) -> dict[str, dict] | None:
+    """Game conditions for every team in the pool, keyed by nflverse code.
+
+    None when the lookup failed outright: weather is a note and must never
+    block a lineup. Teams on bye are simply absent.
+    """
+    teams = {to_nflverse_team(p.get("team")) for p in pool if p.get("team")}
+    if not teams:
+        return {}
+    try:
+        games = weather_mod.week_weather(season, week, teams=teams)
+    except Exception:  # noqa: BLE001 - a note, never a blocker
+        return None
+    by_team: dict[str, dict] = {}
+    for g in games:
+        by_team[g["home_team"]] = g
+        by_team[g["away_team"]] = g
+    return by_team
+
+
+def _game_for(player: dict, by_team: dict[str, dict] | None) -> dict | None:
+    if not by_team or not player.get("team"):
+        return None
+    return by_team.get(to_nflverse_team(player.get("team")))
+
+
+def _flag_text(flag: str, game: dict) -> str:
+    when = "forecast" if game.get("weather_status") == "forecast" else "recorded"
+    where = f"{game.get('away_team')}@{game.get('home_team')}"
+    if flag == "wind_15plus":
+        gust = f" (gusts {game['gust_mph']:.0f})" if game.get("gust_mph") is not None else ""
+        return f"{where} {when} wind {game['wind_mph']:.0f} mph{gust}"
+    amount = (f", {game['precip_mm']:.1f} mm expected" if game.get("precip_mm") is not None
+              else ", amount not forecast yet")
+    return f"{where} {when} {game.get('precip_prob_pct')}% chance of precipitation{amount}"
+
+
+def weather_codes(player: dict, by_team: dict[str, dict] | None) -> tuple[list[str], list[str]]:
+    """(reason_codes, reasons) for one player's game; empty when unflagged."""
+    game = _game_for(player, by_team)
+    codes: list[str] = []
+    strings: list[str] = []
+    for flag in (game or {}).get("flags") or []:
+        code = WEATHER_REASONS.get(flag)
+        if code is None:
+            continue
+        effect = (weather_mod.effect_note(flag, player.get("position"))
+                  or "No backtest figure for this position.")
+        codes.append(code)
+        strings.append(f"{code}: {_flag_text(flag, game)}. {effect} Note only; projection unchanged.")
+    return codes, strings
+
+
+def annotate_weather(entries: list[dict], by_team: dict[str, dict] | None) -> None:
+    """Append weather codes to suggestions that already carry reasons."""
+    for entry in entries:
+        codes, strings = weather_codes(entry, by_team)
+        if codes:
+            entry.setdefault("reason_codes", []).extend(codes)
+            entry.setdefault("reasons", []).extend(strings)
+
+
+def weather_summary(lineup: list[dict], by_team: dict[str, dict] | None) -> dict[str, Any]:
+    """Every starter in a flagged game, whether or not a swap involves them.
+
+    Fixed keys in every state, so a consumer can tell "checked, nothing
+    flagged" from "could not check".
+    """
+    games = {g["game_id"]: g for g in (by_team or {}).values()}
+    flagged = []
+    for p in lineup:
+        game = _game_for(p, by_team)
+        if not game or not game.get("flags"):
+            continue
+        flagged.append({
+            "name": p.get("name"),
+            "position": p.get("position"),
+            "slot": p.get("slot"),
+            "team": p.get("team"),
+            "game_id": game.get("game_id"),
+            "flags": list(game["flags"]),
+            "summary": game.get("summary"),
+            "measured_effects": [
+                weather_mod.effect_note(f, p.get("position")) or "No backtest figure for this position."
+                for f in game["flags"]
+            ],
+        })
+    return {
+        "status": "unavailable" if by_team is None else "checked",
+        "games": len(games),
+        "forecasts": sum(1 for g in games.values() if g.get("weather_status") == "forecast"),
+        "flagged_starters": flagged,
+        "source": NWS_SOURCE,
+        "note": WEATHER_NOTE,
+    }
+
+
 def projection_failure(
     *,
     league_id: str | None,
@@ -394,6 +509,7 @@ def build_from_pool(
     strategy_n = normalize_strategy(strategy)
     attach_floors(pool, season, strategy_n)
     matchups = week_matchups(season, week)
+    by_team = pool_weather(season, week, pool)
 
     pool_by_id = {p["player_id"]: p for p in pool}
     optimal = optimal_lineup(slots, pool, score_key="lineup_score")
@@ -415,6 +531,8 @@ def build_from_pool(
     sit.sort(key=lambda p: p.get("proj") or 0, reverse=True)
     start.sort(key=lambda p: p.get("proj") or 0, reverse=True)
     annotate_swaps(start, sit, matchups, strategy_n)
+    annotate_weather(start + sit, by_team)
+    weather_block = weather_summary(optimal, by_team)
 
     if not start and not sit:
         verdict = "Current lineup already matches the optimal projection set. No swap."
@@ -431,16 +549,28 @@ def build_from_pool(
         reasons.append("At least one swap cites a spread-based favorable_matchup heuristic.")
     if not matchups:
         reasons.append("No nflverse schedule row for this week — matchup codes omitted.")
+    if weather_block["flagged_starters"]:
+        n = len(weather_block["flagged_starters"])
+        reasons.append(
+            f"{n} starter{'s' if n != 1 else ''} play in 15+ mph wind or likely "
+            "precipitation; see weather. Notes only, projections unchanged."
+        )
+    if by_team is None:
+        reasons.append("Weather lookup failed; weather notes omitted.")
 
     limitations = [
         "Projections come from an undocumented Sleeper endpoint and are estimates.",
         "Lineup is a greedy heuristic, not a guaranteed optimum.",
         "favorable_matchup / negative_game_script_risk use nflverse spreads when present, not opponent D/ST ranks.",
         "Floor strategy uses injury haircuts plus optional prior-season 10-PPR hit rate, not a full custom_score_player call.",
+        "Weather codes are notes, not adjustments: averages from 2018-2025 PPR games, "
+        "and a forecast several days out can change.",
     ]
     data_sources = ["sleeper"]
     if matchups:
         data_sources.append("nflverse")
+    if weather_block["forecasts"]:
+        data_sources.append("nws")
 
     envelope = advice.advice_envelope(
         league_id=league_id,
@@ -465,6 +595,7 @@ def build_from_pool(
             "potential_point_gain": round(optimal_proj - current_proj, 2),
             "consider_starting": start,
             "consider_benching": sit,
+            "weather": weather_block,
             "optimal_lineup": [
                 {
                     "slot": p.get("slot"),

@@ -76,7 +76,7 @@ def test_yahoo_start_sit_uses_sleeper_projections():
                             with patch(
                                 "sleeper_core.start_sit.week_matchups",
                                 return_value={},
-                            ):
+                            ), patch("sleeper_core.start_sit.pool_weather", return_value={}):
                                 with patch(
                                     "sleeper_core.start_sit.recent_floor_map",
                                     return_value={},
@@ -165,6 +165,8 @@ def test_yahoo_start_sit_fills_wrt_flex():
     ), patch(
         "yahoo_core.start_sit.sleeper_proj.projections_for", return_value=proj
     ), patch("sleeper_core.start_sit.week_matchups", return_value={}), patch(
+        "sleeper_core.start_sit.pool_weather", return_value={}
+    ), patch(
         "sleeper_core.start_sit.recent_floor_map", return_value={}
     ):
         advice = start_sit.start_sit_advice(week=8, scoring_format="ppr")

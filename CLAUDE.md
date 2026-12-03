@@ -1,17 +1,18 @@
 # Sleeper MCP — working notes for Claude
 
 Read-only MCP server exposing a Sleeper fantasy football league, plus a data
-pipeline that feeds DraftLab (a separate draft/trade app). 40 tools, five
+pipeline that feeds DraftLab (a separate draft/trade app). 44 tools, six
 upstreams, deployed on Prefect Horizon at `jlg-sleeper.fastmcp.app/mcp`.
 
 ## Environment
 
 - Python 3.10+, venv at `.venv`. Activate: `.venv\Scripts\Activate.ps1`
-- **Needs real network access.** nflverse, Sleeper, FantasyCalc and FFC are all
-  live fetches. Sandboxed environments that block `raw.githubusercontent.com`
-  will fail every golden test and silently degrade `off_ppg_rank` to a
-  circular proxy. If tests fail wholesale with `.__error__: key added`, that is
-  the network, not a regression.
+- **Needs real network access.** nflverse, Sleeper, FantasyCalc, FFC and the
+  National Weather Service (`api.weather.gov`) are all live fetches.
+  Sandboxed environments that block `raw.githubusercontent.com` will fail
+  every golden test and silently degrade `off_ppg_rank` to a circular proxy.
+  If tests fail wholesale with `.__error__: key added`, that is the network,
+  not a regression.
 - Windows. Paths in docs use backslashes.
 
 ## Layout
@@ -37,11 +38,13 @@ calls Horizon MCP.
 pytest tests/test_golden.py -q          # after any change
 pytest tests/test_check_artifact_count.py tests/test_data_api.py -q
 python tests/capture_golden.py          # ONLY when output changed on purpose
+python tests/capture_golden.py --only <case_id>   # one intentional change; keeps every other baseline
 python tools/build_benchmarks.py --spread   # -> artifacts/benchmarks.json
 python tools/build_factors.py               # -> artifacts/player_factors.json
 python tools/check_artifact_count.py --new artifacts/player_factors.json
 python tools/auction_budget.py --league <id>  # FantasyCalc -> auction $ targets
 python tools/check_contract.py ../fantasy-football-draft-optimizer
+python tools/weather_backtest.py        # wind/rain/temp vs league points, 2018-2025 (docs/WEATHER_BACKTEST.md)
 # Production publish: GitHub Actions → publish-artifacts (or workflow_dispatch)
 MCP_HTTP=1 python server.py             # local HTTP; then python tests/smoke_http.py
 ```

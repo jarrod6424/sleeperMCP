@@ -47,6 +47,7 @@ from sleeper_core import trade as _trade
 from sleeper_core import usage as _usage
 from sleeper_core import values as _values
 from sleeper_core import waiver as _waiver
+from sleeper_core import weather as _weather
 from sleeper_core.config import (
     DEFAULT_TEAM_NAME,
     DEFAULT_USERNAME,
@@ -1384,6 +1385,39 @@ def get_injuries(
         "source": NFLVERSE_SOURCE,
         "injuries": out,
     }
+
+
+# --------------------------------------------------------------------------
+# Tools: game-day weather  (National Weather Service forecast + nflverse)
+# --------------------------------------------------------------------------
+
+
+@mcp.tool()
+def get_game_weather(
+    week: int | None = None,
+    season: str | None = None,
+    team: str | None = None,
+) -> dict:
+    """Game-day weather for every NFL game in a week, or for one team's game.
+
+    Upcoming outdoor games get the National Weather Service forecast over a
+    3-hour window from kickoff: wind_mph (sustained), gust_mph, temp_f,
+    precip_prob_pct, precip_mm, snow_mm and the NWS condition phrases.
+    Played games carry the kickoff wind and temperature nflverse recorded,
+    when it recorded them. Domes, closed roofs, retractable roofs before game
+    day and neutral-site games get null values with a stated reason.
+
+    Every value has a provenance entry: forecast:nws,
+    measured:nflverse_game_record, or missing:<reason>. flags marks
+    wind_15plus and precip_likely, the two conditions a 2018-2025 backtest
+    found moved fantasy scoring, and measured_effects quotes that backtest
+    per position with z-scores. This reports conditions; it changes no
+    projection. start_sit_advice attaches the same flags to lineup notes.
+
+    Defaults to the current week. team takes any common abbreviation (LAR or
+    LA). NWS forecasts reach about seven days ahead and cover US venues only.
+    Sources: National Weather Service (public domain) + nflverse (MIT)."""
+    return _weather.game_weather(season, week, team)
 
 
 # --------------------------------------------------------------------------
