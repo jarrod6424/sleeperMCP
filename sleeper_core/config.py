@@ -63,6 +63,17 @@ NFLVERSE_BASE = "https://github.com/nflverse/nflverse-data/releases/download"
 NFLVERSE_SOURCE = "nflverse open data (MIT licensed, github.com/nflverse)"
 
 # --------------------------------------------------------------------------
+# National Weather Service: game-day forecasts (US government, public domain)
+# --------------------------------------------------------------------------
+# Free and keyless, but it requires a User-Agent and covers US venues only.
+# Chosen over Open-Meteo, whose free tier is rate-limited per IP: from a
+# shared cloud host it answered "daily API request limit exceeded" before
+# this code had made a single call.
+
+NWS_BASE_URL = "https://api.weather.gov"
+NWS_SOURCE = "National Weather Service gridpoint forecast (api.weather.gov, public domain)"
+
+# --------------------------------------------------------------------------
 # Caching
 # --------------------------------------------------------------------------
 # On an ephemeral host this directory may not survive a restart. That is fine:
@@ -91,6 +102,11 @@ DEPTH_CHART_CACHE_TTL = 24 * 60 * 60    # teams file depth charts weekly
 STATS_CACHE_TTL = 24 * 60 * 60          # only changes once games are complete
 INJURY_CACHE_TTL = 1 * 60 * 60          # the one that genuinely needs freshness
 
+# NWS issues gridpoint forecasts roughly hourly. The point -> grid mapping
+# is static geography and only changes when NWS redraws office boundaries.
+WEATHER_CACHE_TTL = 1 * 60 * 60
+NWS_POINTS_TTL = 30 * 24 * 60 * 60
+
 MEM_TTL = 3600.0  # short-lived in-process cache, avoids hammering within a session
 
 # --------------------------------------------------------------------------
@@ -108,3 +124,6 @@ PLAYCALLER_TIERS_FILE = Path(
 USER_AGENT = "sleeper-mcp-readonly/1.0"
 DEFAULT_TIMEOUT = 30.0
 NFLVERSE_TIMEOUT = 60.0  # larger files, slower origin
+# Short on purpose: start_sit_advice waits on these, and a forecast is a
+# note, not the lineup. A healthy gridpoint request takes well under a second.
+NWS_TIMEOUT = 10.0

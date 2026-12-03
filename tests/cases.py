@@ -345,6 +345,10 @@ def build_cases(fixtures: dict) -> list[tuple[str, str, dict, str]]:
         ),
         # Injury feeds update independently of your code.
         ("injuries", "get_injuries", {"team": TEAM, "season": SEASON}, SHAPE),
+        # A completed week has only recorded kickoff conditions and roof
+        # states, so the output is frozen. The forecast path needs a live NWS
+        # and is covered by tests/test_weather.py with a stub instead.
+        ("game_weather", "get_game_weather", {"week": WEEK, "season": SEASON}, STRICT),
         (
             "offense_crowding",
             "get_team_offense_crowding",

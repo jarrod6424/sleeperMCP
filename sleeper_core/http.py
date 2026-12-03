@@ -1,12 +1,13 @@
 """
-The four HTTP clients and the low-level fetchers built on them.
+The HTTP clients and the low-level fetchers built on them.
 
-Why four clients and not one: each upstream has a different reliability
-profile. Sleeper's documented API is stable. The undocumented projections host
-can vanish without notice. FantasyCalc has no published rate limits. nflverse
-serves multi-megabyte files off GitHub releases and needs a longer timeout.
-Keeping them separate means a failure in one does not take the other three
-down with it.
+Why one client per upstream and not one shared client: each upstream has a
+different reliability profile. Sleeper's documented API is stable. The
+undocumented projections host can vanish without notice. FantasyCalc has no
+published rate limits. nflverse serves multi-megabyte files off GitHub
+releases and needs a longer timeout. The National Weather Service throws
+intermittent 500s that succeed on retry. Keeping them separate means a
+failure in one does not take the others down with it.
 
 All calls are read-only. There are no write paths in this module.
 
@@ -40,6 +41,8 @@ from .config import (
     NFLVERSE_BASE,
     NFLVERSE_CACHE_TTL,
     NFLVERSE_TIMEOUT,
+    NWS_BASE_URL,
+    NWS_TIMEOUT,
     USER_AGENT,
 )
 
@@ -53,6 +56,10 @@ _fc_client = httpx.Client(base_url=FC_BASE_URL, timeout=DEFAULT_TIMEOUT, headers
 _ffc_client = httpx.Client(base_url=FFC_BASE_URL, timeout=DEFAULT_TIMEOUT,
                            follow_redirects=True, headers=_HEADERS)
 _nfl_client = httpx.Client(follow_redirects=True, timeout=NFLVERSE_TIMEOUT, headers=_HEADERS)
+# NWS requires a User-Agent and serves GeoJSON. The generic agent string is
+# deliberate: no contact details go to a third party.
+_nws_client = httpx.Client(base_url=NWS_BASE_URL, timeout=NWS_TIMEOUT, follow_redirects=True,
+                           headers={**_HEADERS, "Accept": "application/geo+json"})
 
 # --------------------------------------------------------------------------
 # In-process caches
@@ -125,6 +132,51 @@ def ffc_get(path: str, params: dict | None = None) -> Any:
         return None
     resp.raise_for_status()
     return resp.json()
+
+
+def nws_get(path: str, *, ttl: float | None = None) -> Any:
+    """GET against api.weather.gov. Read-only.
+
+    One retry after a short pause on a 5xx or a dropped connection: NWS
+    gridpoint requests fail intermittently and succeed on the next try, and
+    without the retry a single flake would blank a game's forecast. A
+    timeout is not retried. A slow NWS stays slow, and waiting twice only
+    doubles how long start_sit_advice stalls.
+
+    A 404 returns None. NWS uses it for a point outside its coverage, which is
+    an answer, not an error.
+
+    ttl, when given, caches the parsed response in-process for that many
+    seconds, so a start/sit call and a weather call in the same hour share
+    one download per stadium.
+    """
+    key = f"nws:{path}"
+    if ttl:
+        hit = _mem_cache.get(key)
+        if hit and (time.time() - hit[0]) < ttl:
+            return hit[1]
+    resp = None
+    for attempt in (0, 1):
+        try:
+            resp = _nws_client.get(path)
+        except httpx.TimeoutException:
+            raise
+        except httpx.TransportError:
+            if attempt:
+                raise
+            time.sleep(1.0)
+            continue
+        if resp.status_code >= 500 and not attempt:
+            time.sleep(1.0)
+            continue
+        break
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    data = resp.json()
+    if ttl:
+        _mem_cache[key] = (time.time(), data)
+    return data
 
 
 def _cache_meta_path(cache_file):

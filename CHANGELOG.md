@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-03: Game-day weather
+
+### Added
+
+- `get_game_weather`: every game in a week (or one team's), with the National Weather Service forecast over a 3-hour window from kickoff: mean sustained wind, highest gust, mean temperature, highest chance of precipitation, expected rain and snow in mm, and the NWS condition phrases. Played games carry nflverse's recorded kickoff wind and temperature where it has them (none since week 4 of 2026). Every field has its own provenance (`forecast:nws`, `measured:nflverse_game_record`, `not_applicable:indoor`, `missing:roof_status_unknown`, `missing:neutral_site`, `missing:beyond_forecast_horizon`, and so on). Logic lives in `sleeper_core/weather.py` and `sleeper_core/venues.py`; `server.py` is a thin wrapper.
+- Two flags, `wind_15plus` and `precip_likely`, chosen from a backtest of 31,502 player-games (2018-2025, this league's scoring). In 15+ mph wind QBs finished 1.1 to 1.6 points below projection, WRs 0.7 to 0.8 and kickers 0.7 to 0.8, while DEFs finished 1.4 to 1.6 above. Rain at kickoff cost QBs 1.6 and WRs 1.1 to 1.3. Temperature showed nothing. The projections did not price any of it in. Full write-up: [docs/WEATHER_BACKTEST.md](docs/WEATHER_BACKTEST.md).
+- `start_sit_advice` attaches `weather_wind_15plus` / `weather_precip_likely` to suggestions in flagged games, each quoting the measured effect for that position with its z-score, and lists every starter in a flagged game under a new `weather` block. Notes only: no projection or lineup changes.
+- `tools/weather_backtest.py`: the backtest itself. Checks its scoring formula against Sleeper matchup points before reporting (601 of 601 match).
+- `tests/capture_golden.py --only <case_id>`: re-captures just the named cases, keeps every other baseline, the file's line endings and its case order, and records the date under `_meta.recaptured`. A full re-capture would also overwrite cases that drifted for unrelated reasons.
+
+### Fixed
+
+- `start_sit_advice` read nflverse's `spread_line` with the wrong sign. That column is the home team's expected margin, positive when the HOME team is favored (2026_13_MIA_DEN is +16.5 with Denver at -1380 on the moneyline; across 2024-2025 it correlates +0.50 with the home margin). It was read as a sportsbook line, so every favorite was tagged an underdog and the reverse. In week 13 it gave a Giants WR `favorable_matchup` with the Giants 6.5-point home underdogs, and it would have called a Denver RB "a 16.5-point underdog" (`negative_game_script_risk`). Each team now gets its own sportsbook-style line. Yahoo start/sit shares the code and is fixed too.
+
+### Notes
+
+- NWS is free and keyless but US-only, so neutral-site and international games are skipped, along with retractable roofs before game day (open or closed is not decided yet).
+- nflverse files many neutral-site games under the home team's stadium (Sao Paulo as SoFi, Berlin as Lucas Oil), so no field of those rows is used as a location.
+- How far ahead NWS forecasts precipitation amounts depends on the forecast office (under three days for Chicago and New York, seven for Cleveland). Without an amount, a 60%+ chance alone sets `precip_likely`.
+- A failed or hanging NWS costs one 10-second timeout per request, not one per stadium, and start/sit carries on without weather.
+
 ## 2026-10-15 — Draft picks use FantasyCalc's own pick prices
 
 ### Fixed

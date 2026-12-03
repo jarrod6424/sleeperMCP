@@ -9,7 +9,7 @@ It is **read-only by construction**. The Sleeper API
 write paths, and this server only ever issues those reads. It cannot set
 lineups, make trades, drop players, or change anything in your league.
 
-40 tools across five data sources (`get_week_usage` added 2026-09-17). See
+44 tools across six data sources (`get_game_weather` added 2026-12-03). See
 [docs/BUILD_NOTES.md](docs/BUILD_NOTES.md)
 for architecture, [CHANGELOG.md](CHANGELOG.md) for the advice-tool release, and
 [docs/p0-waiver-trade-picks-implementation-plan.md](docs/p0-waiver-trade-picks-implementation-plan.md)
@@ -23,7 +23,8 @@ for pick-curve constants.
 | `api.sleeper.com` | weekly projections | **Undocumented.** May change without notice |
 | [FantasyCalc](https://fantasycalc.com) | trade values | Third party, format-aware |
 | [FantasyFootballCalculator](https://fantasyfootballcalculator.com) | ADP | Third party |
-| [nflverse](https://github.com/nflverse) | stats, snaps, depth charts, injuries | MIT licensed |
+| [nflverse](https://github.com/nflverse) | stats, snaps, depth charts, injuries, schedule | MIT licensed |
+| [National Weather Service](https://www.weather.gov/documentation/services-web-api) | game-day forecasts | US government, public domain. US venues only, about seven days ahead |
 
 **Yahoo Fantasy:** League tools accept `platform="yahoo"` — including
 `list_my_leagues`, `scout_team`, `get_matchups`, `get_managers`, transactions,
@@ -96,7 +97,7 @@ that do not depend on it. Tools drawing on unofficial sources are marked
 | Tool | What it returns |
 | --- | --- |
 | `get_projections` | Weekly projections in your league's scoring format |
-| `start_sit_advice` | Optimal lineup versus current, with a reason on every suggested swap. `strategy`: `balanced` (default) / `floor` / `ceiling`. Empty projections return a structured error instead of a guessed lineup. Superflex may start a second QB in `SUPER_FLEX`. |
+| `start_sit_advice` | Optimal lineup versus current, with a reason on every suggested swap. `strategy`: `balanced` (default) / `floor` / `ceiling`. Empty projections return a structured error instead of a guessed lineup. Superflex may start a second QB in `SUPER_FLEX`. Starters in 15+ mph wind or likely rain get `weather_*` notes quoting the measured effect; weather never changes the lineup. |
 | `get_trade_values` | FantasyCalc values for your exact format |
 | `get_auction_budgets` | FantasyCalc values scaled into auction $ fair/max bids |
 | `value_my_roster` | Total roster value, each player valued and ranked |
@@ -116,6 +117,7 @@ that do not depend on it. Tools drawing on unofficial sources are marked
 | `get_week_usage` | One week of usage grouped by team: snap share, rushes, targets, target share, dropback rate, route proxy. QBs add dropback share and designed vs scramble rushes. Headlines like "PHI: 2 WRs over 90% snap share" or a two-QB snap split. |
 | `get_depth_chart` | Team depth chart with personnel grouping |
 | `get_injuries` | Injury report with practice participation |
+| `get_game_weather` | Each game's forecast over the 3-hour game window (NWS): wind, gusts, temperature, chance and amount of precipitation, with per-field provenance and a stated reason for every gap (dome, retractable roof, neutral site, beyond the forecast). Flags `wind_15plus` and `precip_likely` and quotes what the [backtest](docs/WEATHER_BACKTEST.md) measured for each position. |
 | `get_team_offense_crowding` | How a team distributes touches, with a concentration index |
 
 Player IDs are resolved to names automatically. The full player map is ~5 MB,
@@ -141,9 +143,11 @@ sleeper_core/      the data layer. No MCP imports anywhere, by design
   auction.py       FantasyCalc → auction $ fair/max bid targets
   adp.py           FantasyFootballCalculator ADP
   stats.py         nflverse stats and depth charts
+  venues.py        stadium coordinates and roof types for weather lookups
+  weather.py       NWS game-window forecasts, provenance, weather flags
   usage.py         one-week usage grouped by team (snaps, targets, dropbacks, route proxy)
   offense.py       usage concentration and OC tiers
-tools/             artifact generation + auction_budget.py CLI
+tools/             artifact generation + auction_budget.py and weather_backtest.py CLIs
 tests/             golden-output regression harness
 ```
 
@@ -170,7 +174,7 @@ Three ways to run this, in order of how much setup they need:
 3. **Run it locally over HTTP** — for Claude Code, Cursor, or anything that
    speaks Streamable HTTP, pointed at your own machine instead of the deploy.
 
-All three run the exact same 37 tools against the exact same read-only
+All three run the exact same 44 tools against the exact same read-only
 upstreams — the difference is only where the process lives and how a client
 reaches it.
 
@@ -332,12 +336,15 @@ with a reason instead of being omitted.
 ```bash
 pytest tests/test_golden.py -q     # after any change
 python tests/capture_golden.py     # only when output changes on purpose
+python tests/capture_golden.py --only game_weather   # just the cases you changed
 ```
 
-63 golden cases covering all 37 tools, captured against live APIs and compared
+65 golden cases covering 39 of the 44 tools, captured against live APIs and compared
 on every run. Two modes: exact equality where output is stable once week and
 season are pinned, and structural comparison where numbers legitimately drift
-(projections get revised, trade values move daily).
+(projections get revised, trade values move daily). The other five
+(`grade_team`, `waiver_advice`, `list_my_leagues` and the two crosswalk
+tools) are covered by unit tests instead.
 
 Most cases target the *previous* completed season. It is frozen, so it never
 produces false failures, and it has real rosters, a real draft and a real
